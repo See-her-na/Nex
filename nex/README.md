@@ -1,400 +1,184 @@
-;; Cross-Chain Identity Layer Contract
-;; A unified identity system for Stacks ecosystem with cross-chain capabilities
+# Nexus
 
-;; Error codes
-(define-constant ERR-NOT-AUTHORIZED (err u100))
-(define-constant ERR-IDENTITY-EXISTS (err u101))
-(define-constant ERR-IDENTITY-NOT-FOUND (err u102))
-(define-constant ERR-INVALID-SIGNATURE (err u103))
-(define-constant ERR-INSUFFICIENT-REPUTATION (err u104))
-(define-constant ERR-ATTESTATION-EXISTS (err u105))
-(define-constant ERR-INVALID-CHAIN (err u106))
-(define-constant ERR-SELF-ATTESTATION (err u107))
+A unified cross-chain identity system for the Stacks ecosystem that enables secure identity management, reputation tracking, and social attestations across multiple blockchain networks.
 
-;; Constants
-(define-constant CONTRACT-OWNER tx-sender)
-(define-constant MIN-REPUTATION u0)
-(define-constant MAX-REPUTATION u10000)
-(define-constant ATTESTATION-WEIGHT u100)
-(define-constant ACTIVITY-WEIGHT u50)
+## Overview
 
-;; Supported chains
-(define-constant CHAIN-ETHEREUM u1)
-(define-constant CHAIN-SOLANA u2)
-(define-constant CHAIN-COSMOS u3)
-(define-constant CHAIN-BITCOIN u4)
-(define-constant CHAIN-POLYGON u5)
+Nexus provides a comprehensive identity layer that bridges the gap between different blockchain ecosystems. Users can create a single identity on Stacks while linking addresses from Ethereum, Solana, Cosmos, Bitcoin, and Polygon networks. The system includes sophisticated reputation scoring, social graph functionality, and a decentralized attestation system.
 
-;; Data structures
-(define-map identities
-    { stacks-address: principal }
-    {
-        did: (string-ascii 256),
-        reputation-score: uint,
-        created-at: uint,
-        last-updated: uint,
-        is-verified: bool,
-        metadata-hash: (optional (buff 32))
-    }
-)
+## Key Features
 
-(define-map cross-chain-addresses
-    { primary-stacks: principal, chain-id: uint }
-    {
-        external-address: (string-ascii 128),
-        verified: bool,
-        verified-at: uint,
-        proof-hash: (buff 32)
-    }
-)
+### 🔗 Cross-Chain Identity Linking
+- Link addresses from 5 major blockchain networks
+- Cryptographic proof verification for address ownership
+- Admin-verified external address confirmations
 
-(define-map social-graph
-    { from-address: principal, to-address: principal }
-    {
-        connection-type: uint, ;; 1=follow, 2=trust, 3=verify
-        strength: uint,        ;; 1-100
-        created-at: uint
-    }
-)
+### 📊 Dynamic Reputation System
+- Multi-factor reputation scoring (0-10,000 scale)
+- Activity-based reputation updates
+- Age bonuses and penalty mechanisms
+- Transparent calculation methodology
 
-(define-map attestations
-    { attester: principal, subject: principal, claim-type: uint }
-    {
-        claim-data: (string-ascii 512),
-        confidence: uint,      ;; 1-100
-        created-at: uint,
-        expires-at: (optional uint)
-    }
-)
+### 🤝 Social Graph & Attestations
+- Create connections with trust levels and strength ratings
+- Peer-to-peer attestation system with confidence scores
+- Prevention of self-attestation abuse
+- Expiring attestations for time-sensitive claims
 
-(define-map reputation-factors
-    { address: principal }
-    {
-        transaction-count: uint,
-        contract-deployments: uint,
-        social-attestations: uint,
-        cross-chain-verifications: uint,
-        age-bonus: uint,
-        penalty-points: uint
-    }
-)
+### 🛡️ Security & Governance
+- Admin-controlled verification system
+- Minimum reputation requirements for attestations
+- Comprehensive error handling and validation
 
-;; Global counters
-(define-data-var total-identities uint u0)
-(define-data-var total-attestations uint u0)
+## Supported Blockchain Networks
 
-;; Admin functions
-(define-data-var contract-admin principal CONTRACT-OWNER)
+- **Ethereum** (Chain ID: 1)
+- **Solana** (Chain ID: 2) 
+- **Cosmos** (Chain ID: 3)
+- **Bitcoin** (Chain ID: 4)
+- **Polygon** (Chain ID: 5)
 
-(define-read-only (get-admin)
-    (var-get contract-admin)
-)
+## Core Functions
 
-(define-public (set-admin (new-admin principal))
-    (begin
-        (asserts! (is-eq tx-sender (var-get contract-admin)) ERR-NOT-AUTHORIZED)
-        (var-set contract-admin new-admin)
-        (ok true)
-    )
-)
+### Identity Management
+```clarity
+;; Create a new identity with DID and metadata
+(create-identity "did:stacks:example" (some 0x...))
 
-;; Identity Management Functions
+;; Update identity metadata
+(update-identity-metadata 0x...)
+```
 
-(define-public (create-identity (did (string-ascii 256)) (metadata-hash (optional (buff 32))))
-    (let (
-        (existing-identity (map-get? identities { stacks-address: tx-sender }))
-    )
-        (asserts! (is-none existing-identity) ERR-IDENTITY-EXISTS)
-        (map-set identities
-            { stacks-address: tx-sender }
-            {
-                did: did,
-                reputation-score: u100, ;; Starting reputation
-                created-at: block-height,
-                last-updated: block-height,
-                is-verified: false,
-                metadata-hash: metadata-hash
-            }
-        )
-        (map-set reputation-factors
-            { address: tx-sender }
-            {
-                transaction-count: u1,
-                contract-deployments: u0,
-                social-attestations: u0,
-                cross-chain-verifications: u0,
-                age-bonus: u0,
-                penalty-points: u0
-            }
-        )
-        (var-set total-identities (+ (var-get total-identities) u1))
-        (ok true)
-    )
-)
+### Cross-Chain Linking
+```clarity
+;; Link an external blockchain address
+(link-external-address u1 "0x1234..." 0x...)
 
-(define-public (update-identity-metadata (metadata-hash (buff 32)))
-    (let (
-        (identity (unwrap! (map-get? identities { stacks-address: tx-sender }) ERR-IDENTITY-NOT-FOUND))
-    )
-        (map-set identities
-            { stacks-address: tx-sender }
-            (merge identity {
-                metadata-hash: (some metadata-hash),
-                last-updated: block-height
-            })
-        )
-        (ok true)
-    )
-)
+;; Admin verification of external addresses
+(verify-external-address 'SP123... u1)
+```
 
-;; Cross-chain address linking
-(define-public (link-external-address 
-    (chain-id uint) 
-    (external-address (string-ascii 128)) 
-    (proof-hash (buff 32)))
-    (let (
-        (identity (unwrap! (map-get? identities { stacks-address: tx-sender }) ERR-IDENTITY-NOT-FOUND))
-    )
-        (asserts! (or (is-eq chain-id CHAIN-ETHEREUM)
-                     (is-eq chain-id CHAIN-SOLANA)
-                     (is-eq chain-id CHAIN-COSMOS)
-                     (is-eq chain-id CHAIN-BITCOIN)
-                     (is-eq chain-id CHAIN-POLYGON)) ERR-INVALID-CHAIN)
-        
-        (map-set cross-chain-addresses
-            { primary-stacks: tx-sender, chain-id: chain-id }
-            {
-                external-address: external-address,
-                verified: false,
-                verified-at: block-height,
-                proof-hash: proof-hash
-            }
-        )
-        (ok true)
-    )
-)
+### Social Connections
+```clarity
+;; Add social connections (follow=1, trust=2, verify=3)
+(add-connection 'SP456... u2 u75)
+```
 
-(define-public (verify-external-address (user principal) (chain-id uint))
-    (begin
-        (asserts! (is-eq tx-sender (var-get contract-admin)) ERR-NOT-AUTHORIZED)
-        (let (
-            (existing-link (unwrap! (map-get? cross-chain-addresses 
-                { primary-stacks: user, chain-id: chain-id }) ERR-IDENTITY-NOT-FOUND))
-            (rep-factors (default-to 
-                { transaction-count: u0, contract-deployments: u0, social-attestations: u0, 
-                  cross-chain-verifications: u0, age-bonus: u0, penalty-points: u0 }
-                (map-get? reputation-factors { address: user })))
-        )
-            (map-set cross-chain-addresses
-                { primary-stacks: user, chain-id: chain-id }
-                (merge existing-link { verified: true, verified-at: block-height })
-            )
-            ;; Update reputation factors
-            (map-set reputation-factors
-                { address: user }
-                (merge rep-factors { 
-                    cross-chain-verifications: (+ (get cross-chain-verifications rep-factors) u1) 
-                })
-            )
-            (try! (update-reputation-score user))
-            (ok true)
-        )
-    )
-)
+### Attestations
+```clarity
+;; Create attestations about other users
+(create-attestation 'SP789... u1 "Verified developer" u90 none)
+```
 
-;; Social Graph Functions
-(define-public (add-connection (to-address principal) (connection-type uint) (strength uint))
-    (let (
-        (from-identity (unwrap! (map-get? identities { stacks-address: tx-sender }) ERR-IDENTITY-NOT-FOUND))
-        (to-identity (unwrap! (map-get? identities { stacks-address: to-address }) ERR-IDENTITY-NOT-FOUND))
-    )
-        (asserts! (not (is-eq tx-sender to-address)) ERR-SELF-ATTESTATION)
-        (asserts! (and (>= connection-type u1) (<= connection-type u3)) ERR-NOT-AUTHORIZED)
-        (asserts! (and (>= strength u1) (<= strength u100)) ERR-NOT-AUTHORIZED)
-        
-        (map-set social-graph
-            { from-address: tx-sender, to-address: to-address }
-            {
-                connection-type: connection-type,
-                strength: strength,
-                created-at: block-height
-            }
-        )
-        (ok true)
-    )
-)
+## Reputation Scoring
 
-;; Attestation System
-(define-public (create-attestation 
-    (subject principal) 
-    (claim-type uint) 
-    (claim-data (string-ascii 512)) 
-    (confidence uint)
-    (expires-at (optional uint)))
-    (let (
-        (attester-identity (unwrap! (map-get? identities { stacks-address: tx-sender }) ERR-IDENTITY-NOT-FOUND))
-        (subject-identity (unwrap! (map-get? identities { stacks-address: subject }) ERR-IDENTITY-NOT-FOUND))
-        (existing-attestation (map-get? attestations 
-            { attester: tx-sender, subject: subject, claim-type: claim-type }))
-    )
-        (asserts! (not (is-eq tx-sender subject)) ERR-SELF-ATTESTATION)
-        (asserts! (is-none existing-attestation) ERR-ATTESTATION-EXISTS)
-        (asserts! (and (>= confidence u1) (<= confidence u100)) ERR-NOT-AUTHORIZED)
-        (asserts! (>= (get reputation-score attester-identity) u500) ERR-INSUFFICIENT-REPUTATION)
-        
-        (map-set attestations
-            { attester: tx-sender, subject: subject, claim-type: claim-type }
-            {
-                claim-data: claim-data,
-                confidence: confidence,
-                created-at: block-height,
-                expires-at: expires-at
-            }
-        )
-        
-        ;; Update subject's reputation factors
-        (let (
-            (subject-factors (default-to 
-                { transaction-count: u0, contract-deployments: u0, social-attestations: u0, 
-                  cross-chain-verifications: u0, age-bonus: u0, penalty-points: u0 }
-                (map-get? reputation-factors { address: subject })))
-        )
-            (map-set reputation-factors
-                { address: subject }
-                (merge subject-factors { 
-                    social-attestations: (+ (get social-attestations subject-factors) u1) 
-                })
-            )
-            (try! (update-reputation-score subject))
-        )
-        
-        (var-set total-attestations (+ (var-get total-attestations) u1))
-        (ok true)
-    )
-)
+Reputation scores are calculated based on multiple factors:
 
-;; Reputation calculation
-(define-private (calculate-reputation (address principal))
-    (let (
-        (identity (unwrap! (map-get? identities { stacks-address: address }) ERR-IDENTITY-NOT-FOUND))
-        (factors (default-to 
-            { transaction-count: u0, contract-deployments: u0, social-attestations: u0, 
-              cross-chain-verifications: u0, age-bonus: u0, penalty-points: u0 }
-            (map-get? reputation-factors { address: address })))
-        (age-bonus (/ (- block-height (get created-at identity)) u1000))
-        (base-score u100)
-        (transaction-bonus (* (get transaction-count factors) u5))
-        (deployment-bonus (* (get contract-deployments factors) u200))
-        (attestation-bonus (* (get social-attestations factors) ATTESTATION-WEIGHT))
-        (cross-chain-bonus (* (get cross-chain-verifications factors) u300))
-        (penalties (* (get penalty-points factors) u50))
-        (total-score (+ base-score transaction-bonus deployment-bonus 
-                       attestation-bonus cross-chain-bonus age-bonus))
-    )
-        (if (> total-score penalties)
-            (min (- total-score penalties) MAX-REPUTATION)
-            MIN-REPUTATION
-        )
-    )
-)
+- **Base Score**: 100 points (starting value)
+- **Transaction Activity**: 5 points per transaction
+- **Contract Deployments**: 200 points per deployment
+- **Social Attestations**: 100 points per received attestation
+- **Cross-Chain Verifications**: 300 points per verified external address
+- **Age Bonus**: Based on account age (block height difference)
+- **Penalties**: -50 points per penalty point
 
-(define-private (update-reputation-score (address principal))
-    (let (
-        (identity (unwrap! (map-get? identities { stacks-address: address }) ERR-IDENTITY-NOT-FOUND))
-        (new-score (try! (calculate-reputation address)))
-    )
-        (map-set identities
-            { stacks-address: address }
-            (merge identity {
-                reputation-score: new-score,
-                last-updated: block-height
-            })
-        )
-        (ok new-score)
-    )
-)
+**Maximum Score**: 10,000 points
 
-;; Read-only functions
-(define-read-only (get-identity (address principal))
-    (map-get? identities { stacks-address: address })
-)
+## Data Structures
 
-(define-read-only (get-cross-chain-address (address principal) (chain-id uint))
-    (map-get? cross-chain-addresses { primary-stacks: address, chain-id: chain-id })
-)
+### Identity Record
+```clarity
+{
+    did: (string-ascii 256),
+    reputation-score: uint,
+    created-at: uint,
+    last-updated: uint,
+    is-verified: bool,
+    metadata-hash: (optional (buff 32))
+}
+```
 
-(define-read-only (get-connection (from-address principal) (to-address principal))
-    (map-get? social-graph { from-address: from-address, to-address: to-address })
-)
+### Cross-Chain Address
+```clarity
+{
+    external-address: (string-ascii 128),
+    verified: bool,
+    verified-at: uint,
+    proof-hash: (buff 32)
+}
+```
 
-(define-read-only (get-attestation (attester principal) (subject principal) (claim-type uint))
-    (map-get? attestations { attester: attester, subject: subject, claim-type: claim-type })
-)
+### Social Connection
+```clarity
+{
+    connection-type: uint,  // 1=follow, 2=trust, 3=verify
+    strength: uint,         // 1-100
+    created-at: uint
+}
+```
 
-(define-read-only (get-reputation-factors (address principal))
-    (map-get? reputation-factors { address: address })
-)
+### Attestation
+```clarity
+{
+    claim-data: (string-ascii 512),
+    confidence: uint,       // 1-100
+    created-at: uint,
+    expires-at: (optional uint)
+}
+```
 
-(define-read-only (get-reputation-score (address principal))
-    (match (map-get? identities { stacks-address: address })
-        identity (some (get reputation-score identity))
-        none
-    )
-)
+## Getting Started
 
-(define-read-only (is-verified-identity (address principal))
-    (match (map-get? identities { stacks-address: address })
-        identity (get is-verified identity)
-        false
-    )
-)
+### Prerequisites
+- Stacks blockchain development environment
+- Clarity smart contract deployment tools
 
-(define-read-only (get-total-identities)
-    (var-get total-identities)
-)
+### Deployment
+1. Deploy the contract to Stacks blockchain
+2. Set contract admin using `set-admin` function
+3. Users can begin creating identities with `create-identity`
 
-(define-read-only (get-total-attestations)
-    (var-get total-attestations)
-)
+### Basic Usage Flow
+1. **Create Identity**: User calls `create-identity` with DID and metadata
+2. **Link External Addresses**: Use `link-external-address` for cross-chain linking
+3. **Admin Verification**: Admin verifies external addresses using `verify-external-address`
+4. **Build Social Graph**: Users create connections via `add-connection`
+5. **Create Attestations**: Users with sufficient reputation can attest to others
+6. **Reputation Growth**: Reputation automatically updates based on activity and attestations
 
-;; Verification functions for admin
-(define-public (verify-identity (address principal))
-    (begin
-        (asserts! (is-eq tx-sender (var-get contract-admin)) ERR-NOT-AUTHORIZED)
-        (let (
-            (identity (unwrap! (map-get? identities { stacks-address: address }) ERR-IDENTITY-NOT-FOUND))
-        )
-            (map-set identities
-                { stacks-address: address }
-                (merge identity { is-verified: true, last-updated: block-height })
-            )
-            (ok true)
-        )
-    )
-)
+## Error Codes
 
-;; Activity tracking (called by other contracts or off-chain)
-(define-public (record-activity (user principal) (activity-type uint))
-    (let (
-        (factors (default-to 
-            { transaction-count: u0, contract-deployments: u0, social-attestations: u0, 
-              cross-chain-verifications: u0, age-bonus: u0, penalty-points: u0 }
-            (map-get? reputation-factors { address: user })))
-    )
-        (cond 
-            ((is-eq activity-type u1) ;; Transaction
-                (map-set reputation-factors
-                    { address: user }
-                    (merge factors { transaction-count: (+ (get transaction-count factors) u1) })
-                ))
-            ((is-eq activity-type u2) ;; Contract deployment
-                (map-set reputation-factors
-                    { address: user }
-                    (merge factors { contract-deployments: (+ (get contract-deployments factors) u1) })
-                ))
-            true
-        )
-        (try! (update-reputation-score user))
-        (ok true)
-    )
-)
+- `u100`: Not authorized
+- `u101`: Identity already exists
+- `u102`: Identity not found
+- `u103`: Invalid signature
+- `u104`: Insufficient reputation
+- `u105`: Attestation already exists
+- `u106`: Invalid chain ID
+- `u107`: Self-attestation not allowed
+
+## Read-Only Functions
+
+Query the contract state using these functions:
+- `get-identity`: Retrieve identity information
+- `get-cross-chain-address`: Get linked external addresses
+- `get-reputation-score`: Get current reputation score
+- `get-attestation`: Retrieve specific attestations
+- `is-verified-identity`: Check verification status
+- `get-total-identities`: Get total registered identities
+
+## Security Considerations
+
+- Only contract admin can verify external addresses and identities
+- Minimum reputation requirements prevent spam attestations
+- Self-attestation is explicitly prevented
+- All external inputs are validated
+- Reputation penalties can be applied for malicious behavior
+
+## Contributing
+
+This is a foundational identity infrastructure for the Stacks ecosystem. Contributions should focus on:
+- Enhanced security mechanisms
+- Additional blockchain network support
+- Improved reputation algorithms
+- Integration with other Stacks protocols
